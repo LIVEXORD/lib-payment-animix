@@ -1,37 +1,33 @@
 const GIST_ID = process.env.GIST_ID;
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
 const GIST_API = `https://api.github.com/gists/${GIST_ID}`;
+const FILE_NAME = "paymentanimix.json";
 
-// Fetch current data and file SHA from Gist
+// Fetch current file SHA
 async function loadData() {
   const gistRes = await fetch(GIST_API, {
     headers: { Authorization: `token ${GITHUB_TOKEN}` },
   });
   if (!gistRes.ok) throw new Error(`Failed to fetch gist: ${gistRes.status}`);
   const gistJson = await gistRes.json();
-  const file = gistJson.files["data.json"];
-  if (!file || !file.raw_url) throw new Error("data.json not found");
+
+  const file = gistJson.files[FILE_NAME];
+  if (!file || !file.raw_url) throw new Error(`${FILE_NAME} not found`);
 
   const rawRes = await fetch(file.raw_url);
   if (!rawRes.ok) throw new Error(`Failed to fetch raw: ${rawRes.status}`);
   const json = await rawRes.json();
 
-  const dataArray = Array.isArray(json.record)
-    ? json.record
-    : Array.isArray(json)
-    ? json
-    : [];
-
-  return { data: dataArray, sha: file.sha };
+  return { data: json, sha: file.sha };
 }
 
-// Update Gist with new data array
-async function saveData(newArray, sha) {
+// Update gist with new price
+async function saveData(newPrice, sha) {
   const payload = {
-    description: "Update data.json",
+    description: "Update payment price",
     files: {
-      "data.json": {
-        content: JSON.stringify({ record: newArray }, null, 2),
+      [FILE_NAME]: {
+        content: JSON.stringify({ price: newPrice }, null, 2),
         sha,
       },
     },
@@ -57,7 +53,7 @@ export default async function handler(req, res) {
   if (req.method === "GET") {
     try {
       const { data } = await loadData();
-      return res.status(200).json({ record: data });
+      return res.status(200).json(data);
     } catch (err) {
       return res.status(500).json({ error: err.message });
     }
@@ -65,41 +61,15 @@ export default async function handler(req, res) {
 
   if (req.method === "POST") {
     try {
-      const items = req.body;
-      if (!Array.isArray(items) || items.length === 0) {
-        return res
-          .status(400)
-          .json({ error: "Request body must be a non-empty array" });
+      const { price } = req.body;
+      if (typeof price !== "number") {
+        return res.status(400).json({ error: "Field 'price' must be a number" });
       }
 
-      // Load existing data and sha
-      const { data: existing, sha } = await loadData();
+      const { sha } = await loadData();
+      await saveData(price, sha);
 
-      // Filter duplicates
-      const added = [];
-      const skipped = [];
-      for (const item of items) {
-        const isDup = existing.some(
-          (x) =>
-            x.pet_id === item.pet_id ||
-            (x.dna?.dna1id === item.dna?.dna1id &&
-              x.dna?.dna2id === item.dna?.dna2id)
-        );
-        if (isDup) skipped.push(item);
-        else added.push(item);
-      }
-
-      if (added.length === 0) {
-        return res.status(200).json({ message: "No new items", skipped });
-      }
-
-      const newData = existing.concat(added);
-      // Directly update Gist
-      await saveData(newData, sha);
-
-      return res
-        .status(201)
-        .json({ message: "New items added and pushed", added, skipped });
+      return res.status(201).json({ message: "Price updated", price });
     } catch (err) {
       console.error(err);
       return res.status(500).json({ error: err.message });
